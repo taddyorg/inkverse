@@ -145,8 +145,17 @@ async function processComicIssueWebhook(body: TaddyWebhook) {
       return;
     }
     case 'updated': {
-      const [comicissue, comicstories] = await ComicIssue.updateComicIssue(data);
-      
+      // Taddy can send comicissue.deleted then comicissue.updated for the same uuid
+      // (an image edit takes the episode out of the feed while it is processed).
+      // If we already deleted it, restore it instead of failing. No push notification:
+      // only the 'created' branch notifies subscribers.
+      const existingComicIssue = await ComicIssue.getComicIssueByUuid(data.uuid);
+      const isRestore = !existingComicIssue;
+
+      const [comicissue, comicstories] = isRestore
+        ? await ComicIssue.addComicIssue(data)
+        : await ComicIssue.updateComicIssue(data);
+
       if (!comicissue) {
         throw new Error('processComicIssueWebhook - updated - comicissue not found', data.uuid);
       }else if (!comicstories) {
@@ -168,6 +177,7 @@ async function processComicIssueWebhook(body: TaddyWebhook) {
         comicseries ? purgeCacheOnCdn({ type: 'comicseries', id: comicseries.uuid, shortUrl: comicseries.shortUrl }) : [],
         purgeCacheOnCdn({ type: 'comicissue', id: comicissue.uuid, seriesUuid: comicseries?.uuid, shortUrl: comicseries?.shortUrl, name: comicseries?.name || undefined }),
         comicstories.length > 0 ? purgeMultipleCacheOnCdn({ type: 'comicstory', ids: comicstories.map(story => story.uuid) }) : [],
+        isRestore ? purgeCacheOnCdn({ type: 'recentlyUpdated' }) : [],
       ])
 
       return;

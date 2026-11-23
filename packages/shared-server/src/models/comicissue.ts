@@ -167,6 +167,23 @@ export class ComicIssue {
     try {
       const storiesData = get(data, 'stories', []);
 
+      const existing = await database('comicissue')
+        .transacting(trx)
+        .where({ uuid, seriesUuid })
+        .first('datePublished');
+
+      const details = getIssueDetails(data);
+
+      // Once an episode is released, an edit can move its date earlier but never later,
+      // so editing an old episode can't push its series back to the top of Recently Updated.
+      // Unreleased (scheduled) episodes can still be rescheduled freely.
+      const nowInSeconds = Math.floor(Date.now() / 1000);
+      const existingDatePublished = existing?.datePublished != null ? Number(existing.datePublished) : null;
+      if (existingDatePublished != null && existingDatePublished <= nowInSeconds) {
+        const incomingDatePublished = details.datePublished != null ? Number(details.datePublished) : existingDatePublished;
+        details.datePublished = Math.min(existingDatePublished, incomingDatePublished);
+      }
+
       const [comicissue] = await database('comicissue')
         .transacting(trx)
         .where({
@@ -175,7 +192,7 @@ export class ComicIssue {
         })
         .update({
           updatedAt: new Date(),
-          ...getIssueDetails(data),
+          ...details,
         })
         .returning('*');
 

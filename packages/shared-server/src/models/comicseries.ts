@@ -121,7 +121,7 @@ export class ComicSeries {
       FROM (
         SELECT *, ROW_NUMBER() OVER(PARTITION BY series_uuid ORDER BY date_published DESC) AS rn
         FROM comicissue
-        WHERE date_published < EXTRACT(EPOCH FROM NOW()) * 1000
+        WHERE date_published <= EXTRACT(EPOCH FROM NOW())
       ) AS ranked_issues
       WHERE rn = 1
       ORDER BY date_published DESC
