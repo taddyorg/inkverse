@@ -5,9 +5,10 @@ import {
   Outlet,
   Scripts,
   ScrollRestoration,
-  useLoaderData,
   useMatches,
   useNavigate,
+  useRevalidator,
+  useRouteLoaderData,
   type LoaderFunction,
 } from "react-router";
 
@@ -54,18 +55,31 @@ export const links: Route.LinksFunction = () => [
   { rel: "icon", type: "image/png", sizes: "512x512", href: "/favicon/android-chrome-512x512.png" },
 ];
 
-export const loader: LoaderFunction = async ({ request }) => {
+type RootLoaderData = {
+  settings: { theme?: string, zoomMode?: string };
+  hasRefreshToken: boolean;
+  hasRefreshTokenExpired: boolean;
+};
+
+export const loader: LoaderFunction = async ({ request }): Promise<RootLoaderData> => {
   const settings = await getSettings(request);
   const refreshToken = await getRefreshToken(request);
   const decoded = refreshToken ? jwtDecode(refreshToken) as JwtPayload: null;
-  const isExpired = decoded && decoded.exp && decoded.exp < Date.now() / 1000;
+  const isExpired = !!(decoded && decoded.exp && decoded.exp < Date.now() / 1000);
   return { settings, hasRefreshToken: !!refreshToken, hasRefreshTokenExpired: isExpired };
 };
 
 export function Layout({ children }: { children: React.ReactNode }) {
   const navigate = useNavigate();
 
-  const { settings: initialSettings, hasRefreshToken, hasRefreshTokenExpired } = useLoaderData<{ settings: { theme?: string, zoomMode?: string }, hasRefreshToken: boolean, hasRefreshTokenExpired: boolean }>();
+  // Layout also wraps the ErrorBoundary, and React Router drops the root's loader data when an error
+  // reaches the root boundary (e.g. a navigation's data request fails while offline). So this data
+  // may be missing, and Layout must still render, otherwise React Router falls back to its bare
+  // "Application Error" screen.
+  const rootData = useRouteLoaderData("root") as RootLoaderData | undefined;
+  const initialSettings = rootData?.settings;
+  const hasRefreshToken = rootData?.hasRefreshToken ?? false;
+  const hasRefreshTokenExpired = rootData?.hasRefreshTokenExpired ?? false;
   const [theme, setTheme] = useState(initialSettings?.theme || 'light');
   const [zoomMode, setZoomMode] = useState(initialSettings?.zoomMode || 'out');
 
@@ -228,7 +242,48 @@ export default function App() {
   return <Outlet />;
 }
 
+function isNetworkError(error: unknown): boolean {
+  // Strict check: Node 21+ has a global `navigator` without `onLine`, so don't treat undefined as offline on the server
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+  // Chrome: "Failed to fetch", Firefox: "NetworkError when attempting to fetch resource.", Safari: "Load failed"
+  return error instanceof TypeError && /Failed to fetch|NetworkError|Load failed|network/i.test(error.message);
+}
+
+function OfflineError() {
+  const revalidator = useRevalidator();
+
+  // Retry the failed page as soon as the connection comes back
+  useEffect(() => {
+    const handleOnline = () => revalidator.revalidate();
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [revalidator]);
+
+  const isRetrying = revalidator.state === 'loading';
+
+  return (
+    <main className="pt-16 p-4 container mx-auto flex flex-col items-center text-center">
+      <h1 className="text-2xl font-bold mb-2">You're offline</h1>
+      <p className="mb-6 opacity-80">
+        Check your internet connection. We'll reload this page automatically when you're back online.
+      </p>
+      <button
+        type="button"
+        onClick={() => revalidator.revalidate()}
+        disabled={isRetrying}
+        className="px-5 py-2 rounded-full font-semibold bg-brand-pink text-white disabled:opacity-60"
+      >
+        {isRetrying ? 'Retrying…' : 'Try again'}
+      </button>
+    </main>
+  );
+}
+
 export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
+  if (!isRouteErrorResponse(error) && isNetworkError(error)) {
+    return <OfflineError />;
+  }
+
   let message = "Oops!";
   let details = "An unexpected error occurred.";
   let stack: string | undefined;
