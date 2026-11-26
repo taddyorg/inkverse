@@ -5,7 +5,6 @@
 
 /** Shared by all 5 scheduled jobs (the "standard set"). */
 export const BASE_JOB_SECRETS = [
-  'SENTRY_URL',
   'DATABASE_USERNAME',
   'DATABASE_PASSWORD',
   'DATABASE_ENDPOINT',
@@ -57,7 +56,6 @@ export const API_SECRETS = [
   'CLOUDFLARE_ACCOUNT_ID',
   'CLOUDFLARE_ACCESS_KEY',
   'CLOUDFLARE_SECRET_KEY',
-  'SENTRY_URL',
   'GOOGLE_CLIENT_ID_WEB',
   'GOOGLE_CLIENT_ID_ANDROID',
   'GOOGLE_CLIENT_ID_IOS',

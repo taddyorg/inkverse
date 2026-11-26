@@ -31,7 +31,6 @@
     "@aws-sdk/client-sqs": "^3.1155.0",
     "@aws-sdk/lib-storage": "^3.1155.0",
     "@inkverse/public": "*",
-    "@sentry/node": "^8.40.0",
     "axios": "^1.20.0",
     "dotenv": "^16.6.1",
     "expo-server-sdk": "^3.15.0",

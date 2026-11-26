@@ -134,7 +134,7 @@ router.post('/initiate', async (req, res) => {
       claimCreatorUrl: claimCreatorUrl,
     });
   } catch (error) {
-    console.error('Claim initiate error:', getSafeError(error, 'Claim initiate error'));
+    getSafeError(error, 'Claim initiate error');
     return res.status(500).json({ error: 'Failed to initiate claim' });
   }
 });
@@ -246,7 +246,7 @@ router.post('/callback', async (req, res) => {
       });
     }
   } catch (error) {
-    console.error('Claim callback error:', getSafeError(error, 'Claim callback error'));
+    getSafeError(error, 'Claim callback error');
     return res.status(400).json({ success: false, error: 'Invalid or expired signed claim token' });
   }
 });

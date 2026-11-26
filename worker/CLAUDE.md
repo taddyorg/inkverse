@@ -77,7 +77,7 @@ The Worker component interacts with:
 ## Error Handling
 
 - All scripts should use structured error logging
-- Critical errors are reported to Sentry
+- Errors are logged via console.error to CloudWatch Logs
 - Operations log to standard output for Docker log collection
 
 ## Common Tasks

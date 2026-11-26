@@ -4,7 +4,16 @@ import type { GraphQLFormattedError } from 'graphql';
 import type { GraphQLContext } from '../middleware/auth.js';
 
 import { validate as validateUuid } from 'uuid';
-import { captureRemoteError } from '@inkverse/shared-server/utils/errors';
+import { logError } from '@inkverse/shared-server/utils/errors';
+
+// Expected client-side errors; not worth a CloudWatch log line.
+const UNLOGGED_ERROR_CODES = new Set([
+  'BAD_USER_INPUT',
+  'UNAUTHENTICATED',
+  'FORBIDDEN',
+  'GRAPHQL_PARSE_FAILED',
+  'GRAPHQL_VALIDATION_FAILED',
+]);
 
 export function errorMessageToJsonError(res: Response, error: Error){ 
   return res.status(res.statusCode || 400).json({ error: error.toString() })
@@ -16,7 +25,9 @@ export function graphqlFormatError(err: GraphQLError): GraphQLFormattedError{
     code: getPrettyCodeForGraphQLError(err),
   };
 
-  captureRemoteError(err);
+  if (!UNLOGGED_ERROR_CODES.has(err.extensions?.code as string)) {
+    logError(err);
+  }
 
   return helpfulError;
 }

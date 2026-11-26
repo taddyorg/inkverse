@@ -38,7 +38,7 @@ For each job: `npx cdk deploy <stack>` then immediately `copilot job delete <nam
 
 1. `npx cdk deploy InkverseApi InkverseWebsite`. New target groups register on the shared ALB listener at priorities 10/100, behind or alongside Copilot's rules per the Phase 0 priority check.
 2. Verify both CDK target groups report healthy targets.
-3. Cut over: ensure CDK rules win priority (adjust rule priority if needed), verify `inkverse.co` and `/api` behavior through Cloudflare, watch Sentry.
+3. Cut over: ensure CDK rules win priority (adjust rule priority if needed), verify `inkverse.co` and `/api` behavior through Cloudflare, watch CloudWatch logs.
 4. `copilot svc delete api` and `copilot svc delete website` (this also removes Copilot's listener rules and the api's SES/SQS addon policies — CDK task roles carry their own).
 
 ## Phase 6 — Decommission
@@ -49,7 +49,7 @@ For each job: `npx cdk deploy <stack>` then immediately `copilot job delete <nam
 ## Verification
 
 - Per phase, as embedded above (cdk diff zero on import; ad-hoc task run; job log groups; queue consumption; target group health + live-site checks).
-- End state: `npx cdk diff` across all stacks shows no drift; `copilot svc ls` / `job ls` empty; site, API, worker, and one full day of cron jobs verified via CloudWatch logs and Sentry.
+- End state: `npx cdk diff` across all stacks shows no drift; `copilot svc ls` / `job ls` empty; site, API, worker, and one full day of cron jobs verified via CloudWatch logs.
 
 ## Follow-ups (out of scope for the migration)
 

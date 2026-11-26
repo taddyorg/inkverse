@@ -65,7 +65,7 @@ router.get('/:uuid', async (req, res) => {
     // Redirect back to client with success
     res.redirect(`/hosting-provider/${uuid}?success=true`);
   } catch (error) {
-    console.error('OAuth callback error:', getSafeError(error, 'OAuth callback error'));
+    getSafeError(error, 'OAuth callback error');
     // Redirect back to client with error
     res.redirect(`/hosting-provider/${uuid}?error=connection_failed`);
   }

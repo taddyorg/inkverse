@@ -91,7 +91,6 @@ async function startServer() {
     }),
   );
 
-  // setUpLogger();
   // setUpClient();
 
   app.get('/api', (req, res) => {

@@ -64,7 +64,7 @@ yarn run start
 ## Error Handling
 
 - Centralized error handling with proper error codes
-- Integration with Sentry for error tracking
+- Unexpected errors are logged via console.error to CloudWatch Logs (expected client errors like BAD_USER_INPUT are not logged)
 - Custom GraphQL error extensions for client-friendly messages
 
 ## Common Tasks

@@ -116,7 +116,7 @@ When to use each internal package:
 - **Data Fetching**: Apollo Client with GraphQL
 - **Caching**: Apollo Cache (client), Redis (server), Stellate (GraphQL)
 - **UI Components**: Modular components organized by feature
-- **Error Handling**: Centralized error handling with Sentry
+- **Error Handling**: Server errors are logged via console.error to CloudWatch Logs; no Sentry on the server
 
 ## External Integrations
 
@@ -125,7 +125,7 @@ When to use each internal package:
 - **Queues**: AWS SQS
 - **CMS**: Notion integration
 - **Analytics**: PostHog
-- **Error Tracking**: Sentry
+- **Error Logging**: CloudWatch Logs (server)
 - **Notifications**: Slack API
 - **Content Source**: Taddy API and webhooks
 

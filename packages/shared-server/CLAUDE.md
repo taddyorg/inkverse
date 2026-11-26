@@ -134,7 +134,7 @@ The Taddy module provides:
 
 The utilities module includes:
 
-- **Error Handling**: Error capture and reporting to Sentry
+- **Error Handling**: Error logging (console.error → CloudWatch) and safe client error messages
 - **Authentication**: JWT token management
 - **Date Formatting**: Standardized date handling
 - **Crypto**: Encryption and hashing utilities
@@ -172,12 +172,12 @@ await purgeCacheOnCdn({
 ### Error Handling Pattern
 
 ```typescript
-import { getSafeError, captureRemoteError } from '@inkverse/shared-server/utils/errors';
+import { getSafeError, logError } from '@inkverse/shared-server/utils/errors';
 
 try {
   // Operation that might fail
 } catch (error) {
-  // Log to Sentry but return safe message to client
+  // Log the full error (CloudWatch) but return a safe message to the client
   throw getSafeError(error, 'Failed to process request');
 }
 ```
@@ -208,7 +208,6 @@ The shared-server package connects to several external services:
 - **Cloudflare CDN**: Content delivery
 - **Taddy API**: Comics data source
 - **Slack API**: Internal notifications
-- **Sentry**: Error tracking
 
 ## Best Practices
 
@@ -220,7 +219,7 @@ The shared-server package connects to several external services:
 2. **Error Handling**:
    - Always wrap external API calls in try/catch
    - Use `getSafeError()` to sanitize errors for client responses
-   - Log detailed errors to Sentry
+   - Detailed errors are logged via console.error and land in CloudWatch Logs
 
 3. **Cache Management**:
    - Always purge relevant caches after data modifications
