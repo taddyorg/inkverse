@@ -33,8 +33,10 @@ ENV PORT=3000
 RUN corepack enable
 
 # Keep the full workspace tree so hoisted node_modules + the @inkverse/* symlink
-# targets (packages/*/dist) stay valid and `yarn start` (uses cross-env) works.
+# targets (packages/*/dist) stay valid.
 COPY --from=build /app /app
 
 EXPOSE 3000
-CMD ["yarn", "start"]
+# Run node directly (exec form) so it is PID 1 and receives ECS's SIGTERM.
+# `yarn start` (yarn -> sh -> cross-env -> node) does not forward it reliably.
+CMD ["node", "server.js"]

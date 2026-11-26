@@ -82,7 +82,7 @@ function fixRecievingArgs(docAsString: string | undefined): Record<string, any> 
   return JSON.parse(docAsString)
 }
 
-export async function receiveAndDeleteMessages(queueName: QUEUE_NAMES, limit = 10, inputArgs = {}, isDebugMode = process.env.NODE_ENV !== 'production', shouldDeleteMessages = true, fn = doWork): Promise<any> {
+export async function receiveAndDeleteMessages(queueName: QUEUE_NAMES, limit = 10, inputArgs = {}, isDebugMode = process.env.NODE_ENV !== 'production', shouldDeleteMessages = true, fn = doWork, abortSignal?: AbortSignal): Promise<any> {
   try {
     const QueueUrl = getQueueUrl(queueName)
 
@@ -92,7 +92,9 @@ export async function receiveAndDeleteMessages(queueName: QUEUE_NAMES, limit = 1
       QueueUrl,
     };
 
-    const data = await sqsClient.send(new ReceiveMessageCommand(params));
+    // abortSignal only cancels the long poll. Once messages are received they
+    // are processed and deleted normally.
+    const data = await sqsClient.send(new ReceiveMessageCommand(params), { abortSignal });
     if (!data.Messages) { return } // call recieve again?
     
     const resolvedPromises = await Promise.allSettled(data.Messages.map(async (message, index) => {
@@ -124,6 +126,7 @@ export async function receiveAndDeleteMessages(queueName: QUEUE_NAMES, limit = 1
 
     return data; // For unit tests.
   } catch (err) {
+    if (abortSignal?.aborted) { return } // long poll cancelled on shutdown
     console.error(err);
   }
 }

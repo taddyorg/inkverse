@@ -2,6 +2,10 @@ import { isValidQueueName, type QUEUE_NAMES, receiveAndDeleteMessages } from "./
 
 let shouldLoop = true;
 
+// Aborted on SIGTERM to cancel an in-progress long poll (up to 20s), so
+// shutdown finishes well inside ECS's 30s stop timeout.
+const shutdownController = new AbortController();
+
 const shouldStopOnEmptyQueueNameSet: Set<QUEUE_NAMES> = new Set([   
 ]);
 
@@ -23,7 +27,7 @@ async function run(){
   let countOfZeroMessagesRecieved = 0;
 
   while(shouldLoop) {
-    const data = await receiveAndDeleteMessages(queueName); 
+    const data = await receiveAndDeleteMessages(queueName, undefined, undefined, undefined, undefined, undefined, shutdownController.signal);
 
     // check to see if you should stop.
     if (shouldStopOnEmptyQueueNameSet.has(queueName)) {
@@ -58,8 +62,9 @@ async function timeout(ms: number) {
 process.on('SIGTERM', () => {
   console.log('The service is about to shut down!');
 
-  // Finish any outstanding requests
+  // Finish the batch in progress, but stop waiting on an empty long poll.
   shouldLoop = false;
+  shutdownController.abort();
 });
 
 run()

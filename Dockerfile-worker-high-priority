@@ -40,5 +40,6 @@ RUN yarn build
 WORKDIR /app/worker
 RUN yarn build
 
-# Run the server
-CMD [ "npm", "run", "receive-messages"]
+# Run node directly (exec form) so it is PID 1 and receives ECS's SIGTERM.
+# `npm run` / sh / tsx do not forward it, so the shutdown handler never ran.
+CMD ["node", "../packages/shared-server/dist/queues/receive-messages.js"]

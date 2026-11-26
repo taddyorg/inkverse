@@ -68,6 +68,10 @@ async function startServer() {
       requiredFields() as ValidationRule,
     ],
     formatError: graphqlFormatError as any,
+    // We register our own handler below. Apollo's default one stops the server
+    // and then re-sends the signal to itself, which a PID 1 process in Docker
+    // ignores, so the task hung until ECS sent SIGKILL.
+    stopOnTerminationSignals: false,
   });
 
   await server.start();
@@ -106,6 +110,21 @@ async function startServer() {
   httpServer.listen({ port: PORT }, () => {
     console.log(`🚀 Server ready at http://localhost:${PORT}${graphqlPath}`);
   });
+
+  // server.stop() drains the HTTP server (ApolloServerPluginDrainHttpServer),
+  // then we exit explicitly so open DB pool handles can't keep the process alive.
+  for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+    process.once(signal, async () => {
+      console.log(`${signal} received, shutting down`);
+      try {
+        await server.stop();
+        process.exit(0);
+      } catch (error) {
+        console.error('Error during shutdown', error);
+        process.exit(1);
+      }
+    });
+  }
 
   return { server, app };
 }

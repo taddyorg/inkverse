@@ -76,6 +76,18 @@ const server = process.env.HOST
   ? app.listen(port, process.env.HOST, onListen)
   : app.listen(port, onListen);
 
+// Stop accepting connections, let in-flight requests finish, then exit.
+// Exiting explicitly matters in Docker: node is PID 1 there, and once this
+// listener is gone a second SIGTERM would be ignored by the kernel.
 for (const signal of ["SIGTERM", "SIGINT"]) {
-  process.once(signal, () => server.close(console.error));
+  process.once(signal, () => {
+    console.log(`[website] ${signal} received, closing server`);
+    server.close((err) => {
+      if (err) {
+        console.error(err);
+        process.exit(1);
+      }
+      process.exit(0);
+    });
+  });
 }
