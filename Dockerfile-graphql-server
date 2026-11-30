@@ -16,8 +16,9 @@ COPY packages/public/package.json ./packages/public/package.json
 COPY packages/shared-server/package.json ./packages/shared-server/package.json
 COPY graphql-server/package.json ./graphql-server/package.json
 
-# Install root dependencies
-RUN yarn install
+# Install root dependencies. yarn's download cache lives in a BuildKit cache mount: kept out of the image, reused between local builds
+RUN --mount=type=cache,target=/usr/local/share/.cache/yarn,sharing=locked \
+    yarn install --frozen-lockfile
 
 # Copy the rest of the source code from the monorepo root
 COPY packages/public/ ./packages/public/
