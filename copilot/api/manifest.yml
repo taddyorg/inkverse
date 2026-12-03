@@ -11,6 +11,11 @@ http:
   # Requests to this path will be forwarded to your service.
   # To match all requests you can use the "/" path.
   path: 'api'
+  # Host names served over the HTTPS listener (cert imported in the prod env manifest).
+  alias: ['inkverse.co', 'www.inkverse.co']
+  # Keep :80 serving while Cloudflare is still on "Flexible"; Cloudflare's "Always Use HTTPS"
+  # handles visitor redirects. Close :80 once the ALB is locked to Cloudflare IPs.
+  redirect_to_https: false
   # You can specify a custom health check path. The default is "/".
   healthcheck: '/api'
 

@@ -40,6 +40,7 @@ stellate.js
 
 # Copilot
 addons.parameters.yml
+copilot/environments/prod/manifest.yml
 
 # Typescript
 tsconfig.tsbuildinfo

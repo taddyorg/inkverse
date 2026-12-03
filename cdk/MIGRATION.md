@@ -9,7 +9,7 @@ Phases are ordered lowest-risk-first. Each is independently deployable; Copilot 
 0. **Free disk space first.** Synth stages a copy of the Docker build context into `cdk/cdk.out` for each image asset (~10 of them, ~1.4 GB total). A 2026-07-17 synth attempt failed on a nearly-full disk. `.dockerignore` is verified correct (excludes `node_modules`, `.git`, `cdk`, `copilot`, build outputs) — just budget a few GB free, and `rm -rf cdk/cdk.out` between runs if space gets tight.
 1. `cd cdk && npm run build && npx cdk synth` — ✅ verified 2026-07-17: all 11 stacks synth clean. (Benign warnings about `subnet-08ec715c2f45124c0` missing a `routeTableId` — artifact of importing the Copilot VPC by ID; nothing reads `routeTable`.)
 2. Verify `config.local.ts` values against live stacks (the `aws cloudformation describe-stacks` commands are in `config.example.ts`).
-3. `npx cdk bootstrap aws://253384754083/us-west-2` (if not already done).
+3. `npx cdk bootstrap aws://<account-id>/us-west-2` (if not already done).
 4. **Check ALB listener rule priorities**: `aws elbv2 describe-rules --listener-arn <albListenerArn>` — confirm Copilot's existing rules don't occupy priorities 10 or 100 (CDK's chosen priorities). If they collide, adjust the CDK priorities in `bin/inkverse.ts` before deploying.
 
 ## Phase 1 — Adopt RDS (the only stateful/risky step)

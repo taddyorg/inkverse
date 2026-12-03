@@ -35,7 +35,7 @@ export const config: InkverseConfig = {
   clusterName: 'inkverse-prod-Cluster-XXXXXXXX',
   environmentSecurityGroupId: 'sg-xxxxxxxx',
   albListenerArn:
-    'arn:aws:elasticloadbalancing:us-west-2:253384754083:listener/app/xxxx/yyyy/zzzz',
+    'arn:aws:elasticloadbalancing:us-west-2:xxxxxxx:listener/app/xxxx/yyyy/zzzz',
   albSecurityGroupId: 'sg-yyyyyyyy',
   databaseSecurityGroupId: 'sg-dddddddd',
   sesIdentityArn: 'arn:aws:ses:*:xxxxxxx:identity/inkverse.co',
