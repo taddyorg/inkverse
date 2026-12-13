@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { StyleSheet, TouchableOpacity, View, Pressable, useWindowDimensions } from 'react-native';
+import { StyleSheet, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { Image } from 'expo-image';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -7,7 +7,7 @@ import { RootStackParamList } from '@/constants/Navigation';
 
 import { ThemedText, ThemedTextFontFamilyMap, ThemedView, PressableOpacity, ExpandableText, useLayout } from '../ui';
 
-import { COMICS_LIST_SCREEN, COMICSERIES_SCREEN, ZOOMABLE_IMAGE_VIEWER_SCREEN } from '@/constants/Navigation';
+import { COMICS_LIST_SCREEN, COMICSERIES_SCREEN } from '@/constants/Navigation';
 import { ComicSeries, Genre } from '@inkverse/shared-client/graphql/operations';
 import { getBannerImageUrl, getCoverImageUrl, getThumbnailImageUrl } from '@inkverse/public/comicseries';
 import { getPrettyGenre } from '@inkverse/public/genres';
@@ -58,17 +58,6 @@ export function ComicSeriesDetails({ comicseries, pageType, imagePriority, likeC
   const handlePressForNavigation = () => {
     navigation.navigate(COMICSERIES_SCREEN, { 
       uuid: comicseries.uuid
-    });
-  };
-
-  // Open the large cover full screen, showing the already-cached medium cover while it loads
-  const handlePressForCoverArt = () => {
-    const imageUrl = getCoverImageUrl({ coverImageAsString: comicseries.coverImageAsString, variant: 'large' });
-    if (!imageUrl) return;
-    navigation.navigate(ZOOMABLE_IMAGE_VIEWER_SCREEN, {
-      imageUrl,
-      placeholderUrl: getCoverImageUrl({ coverImageAsString: comicseries.coverImageAsString }),
-      accessibilityLabel: comicseries.name ? `${comicseries.name} cover art` : 'Cover art',
     });
   };
 
@@ -229,13 +218,11 @@ export function ComicSeriesDetails({ comicseries, pageType, imagePriority, likeC
       const description = comicseries.description?.trim();
       return (
         <ThemedView style={styles.container}>
-          <Pressable
-            onPress={handlePressForCoverArt}
+          <View
             style={isSm && styles.coverCentered}
             accessible
             accessibilityRole="header"
             accessibilityLabel={comicseries.name ?? undefined}
-            accessibilityHint="Opens the cover art full screen"
           >
             <Image
               source={getCoverImageUrl({ coverImageAsString: comicseries.coverImageAsString })}
@@ -244,7 +231,7 @@ export function ComicSeriesDetails({ comicseries, pageType, imagePriority, likeC
               recyclingKey={comicseries.uuid}
               priority="high"
             />
-          </Pressable>
+          </View>
           {(!!comicseries.tagline || (likeCount ?? 0) > 0 || (commentCount ?? 0) > 0) && (
             <View style={styles.taglineRow}>
               <ComicSeriesTagline comicseries={comicseries} />

@@ -7,13 +7,16 @@ interface ScrollIndicatorProps {
   scrollPosition: number;
   contentHeight: number;
   screenHeight: number;
+  // Height of the list's own viewport, when it differs from the screen (a list drawn scaled down is
+  // laid out taller than the screen). Defaults to screenHeight.
+  viewportHeight?: number;
   headerHeight: number;
   footerHeight: number;
   onScrollTo: (position: number) => void;
   isVisible: boolean;
 }
 
-export function ScrollIndicator({ scrollPosition, contentHeight, screenHeight, headerHeight, footerHeight, onScrollTo, isVisible }: ScrollIndicatorProps) {
+export function ScrollIndicator({ scrollPosition, contentHeight, screenHeight, viewportHeight, headerHeight, footerHeight, onScrollTo, isVisible }: ScrollIndicatorProps) {
   // Track if user is currently interacting with the scroll indicator
   const [isInteracting, setIsInteracting] = useState(false);
   
@@ -25,7 +28,8 @@ export function ScrollIndicator({ scrollPosition, contentHeight, screenHeight, h
   // Track current position for hit testing
   const currentPositionRef = useRef(0);
   
-  const totalScrollable = Math.max(0, contentHeight - screenHeight);
+  const listViewportHeight = viewportHeight || screenHeight;
+  const totalScrollable = Math.max(0, contentHeight - listViewportHeight);
   // Adjust container height to account for footer height and add a buffer to prevent overlap
   const containerHeight = screenHeight - headerHeight - footerHeight - 20; // Add buffer to prevent overlap
   
@@ -136,7 +140,7 @@ export function ScrollIndicator({ scrollPosition, contentHeight, screenHeight, h
   }), [containerHeight, totalScrollable, onScrollTo, animatedPosition, animatedScale, headerHeight, usableTrackHeight, isInteracting]);
   
   // Don't show scroll tip if content fits in screen
-  if (contentHeight <= screenHeight) {
+  if (contentHeight <= listViewportHeight) {
     return null;
   }
   

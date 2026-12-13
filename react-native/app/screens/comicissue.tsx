@@ -5,7 +5,6 @@ import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { RootStackParamList, COMICISSUE_SCREEN, COMICSERIES_SCREEN, COMMENTS_SCREEN, EDIT_PATREON_SCREEN, SIGNUP_SCREEN } from '@/constants/Navigation';
 import { FlashList, FlashListRef } from '@shopify/flash-list';
-import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { Image } from 'expo-image';
 import { jwtDecode } from 'jwt-decode';
 import * as Linking from 'expo-linking';
@@ -19,7 +18,7 @@ import { ReadNextEpisode, useReadNextEpisodePull, READ_NEXT_PULL_SPACER_HEIGHT, 
 import { ReadNextEpisodeSheet } from '../components/comics/ReadNextEpisodeSheet';
 import { LikeButton } from '../components/comics/LikeButton';
 import { CommentsSection } from '../components/comics/CommentsSection';
-import { Screen, ScrollIndicator, ThemedActivityIndicator, ThemedRefreshControl, ThemedText, ThemedButton, PressableOpacity, ThemedTextFontFamilyMap, FadeInView } from '@/app/components/ui';
+import { Screen, ScrollIndicator, ThemedActivityIndicator, ThemedRefreshControl, ThemedText, ThemedButton, PressableOpacity, ThemedTextFontFamilyMap, FadeInView, ZoomableReader, useZoomableReader } from '@/app/components/ui';
 
 import { getPublicApolloClient, getUserApolloClient } from '@/lib/apollo';
 import {
@@ -45,6 +44,10 @@ import { useThemeColor } from '@/constants/Colors';
 import { useAnalytics } from '@/lib/analytics';
 import { useComments } from '@/app/components/providers/CommentsProvider';
 import { on, off, EventNames } from '@inkverse/shared-client/pubsub';
+
+// On screens wider than this (tablets, phones in landscape) the reader rests zoomed out, so the comic is
+// a centred column of this width instead of filling the screen
+const READER_COLUMN_WIDTH = 600;
 
 type ListItemType = 'story' | 'like' | 'grid' | 'creator' | 'comments' | 'next-episode' | 'exclusive-signup' | 'exclusive-connect-patreon' | 'exclusive-checking-access' | 'exclusive-no-access' | 'patreon-exclusive';
 
@@ -118,6 +121,8 @@ export function ComicIssueScreen() {
   // Scroll indicator state
   const [scrollPosition, setScrollPosition] = useState(0);
   const [contentHeight, setContentHeight] = useState(0);
+  // The list's own viewport height: taller than the screen when the reader is zoomed out
+  const [listViewportHeight, setListViewportHeight] = useState(0);
   
   // Animate header and footer with spring animation
   const animateHeaderPosition = useCallback((toValue: number) => {
@@ -364,11 +369,22 @@ export function ComicIssueScreen() {
   const nextIssue = comicissue?.nextIssue;
   const hasNextIssue = !!(nextIssue?.uuid && nextIssue?.seriesUuid);
   const bottomSpacerHeight = hasNextIssue ? READ_NEXT_PULL_SPACER_HEIGHT : 0;
+
+  // Pinch to zoom the whole reader (see ZoomableReader)
+  const zoom = useZoomableReader({
+    resetKey: issueUuid,
+    columnWidth: READER_COLUMN_WIDTH,
+    // The hidden spacer below the next-episode card doesn't count
+    bottomOffset: bottomSpacerHeight,
+  });
+  const { isZoomed, touchWasGestureRef: touchWasGesture } = zoom;
   const handleOpenNextEpisode = useCallback((newIssueUuid: string, newSeriesUuid: string) => {
     handleNavigateToIssue(newIssueUuid, newSeriesUuid, { keepChrome: true });
   }, [handleNavigateToIssue]);
+  
   const nextEpisodePull = useReadNextEpisodePull({
-    enabled: hasNextIssue,
+    // While zoomed, dragging past the end moves the zoomed page instead of pulling the next episode in
+    enabled: hasNextIssue && !isZoomed,
     listRef: flatListRef,
     target: nextIssue,
     seriesName: comicseries?.name,
@@ -652,6 +668,8 @@ export function ComicIssueScreen() {
 
   // Handle tap on content to toggle header and footer
   const handleTap = useCallback(() => {
+    // Zooming or panning the reader is not a tap
+    if (touchWasGesture.current) { return; }
     if (isHeaderOpen.current) {
       animateHeaderPosition(HEADER_CLOSED_POSITION);
       animateFooterPosition(FOOTER_CLOSED_POSITION);
@@ -669,10 +687,12 @@ export function ComicIssueScreen() {
     // Update scroll position for scroll indicator
     setScrollPosition(y);
     setContentHeight(contentSize.height);
+    setListViewportHeight(layoutMeasurement.height);
     
     // Calculate how close to bottom we are (create a small threshold). The hidden spacer below the
     // next-episode card doesn't count, so the bottom is reached when the card is in view.
     const isAtBottom = y + layoutMeasurement.height >= contentSize.height - bottomSpacerHeight - 20;
+    zoom.trackScroll(event);
     
     // Show header and footer when at top
     if (y <= 0 && (!isHeaderOpen.current || !isFooterOpen.current)) {
@@ -691,7 +711,7 @@ export function ComicIssueScreen() {
     }
 
     nextEpisodePull.onScroll(event);
-  }, [animateHeaderPosition, animateFooterPosition, bottomSpacerHeight, nextEpisodePull.onScroll]);
+  }, [animateHeaderPosition, animateFooterPosition, bottomSpacerHeight, nextEpisodePull.onScroll, zoom.trackScroll]);
 
   // Handle scroll to position from scroll indicator
   const handleScrollTo = useCallback((position: number) => {
@@ -741,30 +761,32 @@ export function ComicIssueScreen() {
           comicseries={comicseries}
           comicissue={comicissue}
         />
-        <FlashList
-          ref={flatListRef}
-          data={listData}
-          renderItem={TappableItem}
-          keyExtractor={(item) => item.key}
-          showsVerticalScrollIndicator={false}
-          onScroll={handleScroll}
-          onScrollBeginDrag={nextEpisodePull.onScrollBeginDrag}
-          onScrollEndDrag={nextEpisodePull.onScrollEndDrag}
-          onMomentumScrollEnd={nextEpisodePull.onMomentumScrollEnd}
-          scrollEventThrottle={16}
-          renderScrollComponent={KeyboardAwareScrollView as any}
-          // estimatedListSize={{
-          //   height: screenDetails.height,
-          //   width: screenDetails.width
-          // }}
-          refreshControl={
-            <ThemedRefreshControl
-              refreshing={refreshing}
-              onRefresh={handleRefresh}
-            />
-          }
-          contentContainerStyle={{ paddingBottom: FOOTER_HEIGHT }}
-        />
+        <ZoomableReader {...zoom.readerProps}>
+          <FlashList
+            ref={flatListRef}
+            data={listData}
+            renderItem={TappableItem}
+            keyExtractor={(item) => item.key}
+            showsVerticalScrollIndicator={false}
+            onScroll={handleScroll}
+            onScrollBeginDrag={nextEpisodePull.onScrollBeginDrag}
+            onScrollEndDrag={nextEpisodePull.onScrollEndDrag}
+            onMomentumScrollEnd={nextEpisodePull.onMomentumScrollEnd}
+            {...zoom.listProps}
+            // estimatedListSize={{
+            //   height: screenDetails.height,
+            //   width: screenDetails.width
+            // }}
+            refreshControl={
+              <ThemedRefreshControl
+                refreshing={refreshing}
+                onRefresh={handleRefresh}
+                enabled={!isZoomed}
+              />
+            }
+            contentContainerStyle={{ paddingBottom: FOOTER_HEIGHT }}
+          />
+        </ZoomableReader>
         <ComicFooter
           footerPosition={footerTranslateY}
           comicissue={comicissue}
@@ -782,6 +804,7 @@ export function ComicIssueScreen() {
           scrollPosition={scrollPosition}
           contentHeight={contentHeight - bottomSpacerHeight}
           screenHeight={screenDetails.height}
+          viewportHeight={listViewportHeight}
           headerHeight={HEADER_HEIGHT}
           footerHeight={FOOTER_HEIGHT}
           onScrollTo={handleScrollTo}

@@ -1,12 +1,12 @@
 import { useReducer, useState, useCallback, useEffect, useRef } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { useNavigation, useRoute, useFocusEffect } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { FlashList, FlashListRef } from '@shopify/flash-list';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 
-import { Screen, HeaderBackButton, HeaderShareButton, ThemedActivityIndicator, ThemedButton, ThemedRefreshControl, FadeInView, useLayout } from '@/app/components/ui';
+import { Screen, HeaderBackButton, HeaderShareButton, ThemedActivityIndicator, ThemedButton, ThemedRefreshControl, FadeInView, useLayout, ZoomableReader, useZoomableReader } from '@/app/components/ui';
 import { ComicSeriesDetails } from '@/app/components/comics/ComicSeriesDetails';
 import { ComicIssuesList, ComicIssuesListProps } from '@/app/components/comics/ComicIssuesList';
 import { ComicSeriesInfo } from '@/app/components/comics/ComicSeriesInfo';
@@ -195,13 +195,21 @@ export function ComicSeriesScreen() {
   const handleOpenFirstEpisode = useCallback((issueUuid: string, seriesUuid: string, cover: SheetContent) => {
     navigation.navigate(COMICISSUE_SCREEN, { issueUuid, seriesUuid, transition: 'none', cover });
   }, [navigation]);
+  // Pinch to zoom the whole page (see ZoomableReader)
+  const zoom = useZoomableReader();
   const readFirstEpisodePull = useReadNextEpisodePull({
-    enabled: showsReadFirstEpisode,
+    // While zoomed, dragging past the end moves the zoomed page instead of pulling the first episode in
+    enabled: showsReadFirstEpisode && !zoom.isZoomed,
     listRef,
     target: firstIssue,
     seriesName: comicseries?.name,
     onNavigate: handleOpenFirstEpisode,
   });
+
+  const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    zoom.trackScroll(event);
+    readFirstEpisodePull.onScroll(event);
+  }, [zoom.trackScroll, readFirstEpisodePull.onScroll]);
 
   const renderItem = useCallback(({ item }: { item: ListItem }) => {
     switch (item.type) {
@@ -309,25 +317,28 @@ export function ComicSeriesScreen() {
   return (
     <ComicSeriesScreenWrapper comicseries={comicseries || null}>
       <FadeInView>
-        <FlashList
-          ref={listRef}
-          data={getListData()}
-          renderItem={renderItem}
-          keyExtractor={keyExtractor}
-          showsVerticalScrollIndicator={false}
-          onScroll={readFirstEpisodePull.onScroll}
-          onScrollBeginDrag={readFirstEpisodePull.onScrollBeginDrag}
-          onScrollEndDrag={readFirstEpisodePull.onScrollEndDrag}
-          onMomentumScrollEnd={readFirstEpisodePull.onMomentumScrollEnd}
-          scrollEventThrottle={16}
-          contentContainerStyle={{ paddingHorizontal: listInsetX, paddingBottom: insets.bottom }}
-          refreshControl={
-            <ThemedRefreshControl
-              refreshing={refreshing}
-              onRefresh={onRefresh}
-            />
-          }
-        />
+        <ZoomableReader {...zoom.readerProps}>
+          <FlashList
+            ref={listRef}
+            data={getListData()}
+            renderItem={renderItem}
+            keyExtractor={keyExtractor}
+            showsVerticalScrollIndicator={false}
+            onScroll={handleScroll}
+            onScrollBeginDrag={readFirstEpisodePull.onScrollBeginDrag}
+            onScrollEndDrag={readFirstEpisodePull.onScrollEndDrag}
+            onMomentumScrollEnd={readFirstEpisodePull.onMomentumScrollEnd}
+            {...zoom.listProps}
+            contentContainerStyle={{ paddingHorizontal: listInsetX, paddingBottom: insets.bottom }}
+            refreshControl={
+              <ThemedRefreshControl
+                refreshing={refreshing}
+                onRefresh={onRefresh}
+                enabled={!zoom.isZoomed}
+              />
+            }
+          />
+        </ZoomableReader>
       </FadeInView>
       <ReadNextEpisodeSheet {...readFirstEpisodePull.sheetProps} />
     </ComicSeriesScreenWrapper>

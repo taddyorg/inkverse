@@ -1,0 +1,348 @@
+import React, { createContext, forwardRef, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { GestureResponderEvent, LayoutChangeEvent, NativeScrollEvent, NativeSyntheticEvent, StyleSheet, View } from 'react-native';
+import { Gesture, GestureDetector, GestureHandlerRootView, type NativeGesture } from 'react-native-gesture-handler';
+import Animated, { useSharedValue, useAnimatedStyle, withTiming, type SharedValue } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
+
+const MAX_SCALE = 4;
+// How close to the end of the list counts as being at the bottom
+const AT_BOTTOM_THRESHOLD = 20;
+// Pinching below the rest scale rubber-bands down to this fraction of it, then snaps back on release
+const MIN_RUBBER_BAND_SCALE = 0.8;
+// Releasing this close to 1x counts as not zoomed in
+const ZOOMED_THRESHOLD = 1.02;
+const SETTLE_DURATION = 200;
+// A finger that moves further than this is dragging, not tapping
+const TAP_MAX_DISTANCE = 10;
+// A bigger jump of the pinch's focal point between two frames is a finger lifting or landing
+const MAX_FOCAL_STEP = 40;
+
+const clamp = (value: number, min: number, max: number) => {
+  'worklet';
+  return Math.min(Math.max(value, min), max);
+};
+
+const getRestScale = (width: number, columnWidth?: number) => {
+  return columnWidth && width > 0 ? Math.min(1, columnWidth / width) : 1;
+};
+
+// Where a list narrower than the screen (scaled below 1x) sits so that it is centred
+const getCentredX = (width: number, scale: number) => {
+  'worklet';
+  return Math.max(0, (width - width * scale) / 2);
+};
+
+interface ReaderScrollContextValue {
+  // The list's native scroll gesture, so the pinch and pan can run alongside it instead of cancelling it
+  nativeGesture: NativeGesture;
+  atTop: SharedValue<boolean>;
+  atBottom: SharedValue<boolean>;
+}
+const ReaderScrollContext = createContext<ReaderScrollContextValue | null>(null);
+
+const IsReaderZoomedContext = createContext(false);
+
+// Whether the ZoomableReader around this component is zoomed in (false outside a reader). Rows with their
+// own horizontal scroll turn it off while zoomed, so a sideways drag pans the page instead.
+export function useIsReaderZoomed() {
+  return useContext(IsReaderZoomedContext);
+}
+
+// Scroll component for the list inside a ZoomableReader (pass to the list's renderScrollComponent)
+export const ZoomableReaderScrollView = forwardRef<any, React.ComponentProps<typeof KeyboardAwareScrollView>>((props, ref) => {
+  const reader = useContext(ReaderScrollContext);
+  const { onLayout, onContentSizeChange } = props;
+
+  // A list that fits on screen never sends a scroll event, so it would never be reported as at its
+  // bottom. Its top and bottom are both in view, so say so from its measurements.
+  const viewportHeight = useRef(0);
+  const contentHeight = useRef(0);
+  const fitsOnScreen = useRef(false);
+  const updateFitsOnScreen = useCallback(() => {
+    if (!reader || viewportHeight.current <= 0 || contentHeight.current <= 0) { return; }
+    const fits = contentHeight.current <= viewportHeight.current;
+    if (fits === fitsOnScreen.current) { return; }
+    fitsOnScreen.current = fits;
+    reader.atBottom.value = fits;
+    if (fits) { reader.atTop.value = true; }
+  }, [reader]);
+
+  const handleLayout = useCallback((event: LayoutChangeEvent) => {
+    onLayout?.(event);
+    viewportHeight.current = event.nativeEvent.layout.height;
+    updateFitsOnScreen();
+  }, [onLayout, updateFitsOnScreen]);
+
+  const handleContentSizeChange = useCallback((contentWidth: number, nextContentHeight: number) => {
+    onContentSizeChange?.(contentWidth, nextContentHeight);
+    contentHeight.current = nextContentHeight;
+    updateFitsOnScreen();
+  }, [onContentSizeChange, updateFitsOnScreen]);
+
+  if (!reader) { return <KeyboardAwareScrollView ref={ref} {...props} />; }
+  return (
+    <GestureDetector gesture={reader.nativeGesture}>
+      <KeyboardAwareScrollView ref={ref} {...props} onLayout={handleLayout} onContentSizeChange={handleContentSizeChange} />
+    </GestureDetector>
+  );
+});
+
+interface UseZoomableReaderOptions {
+  // Zooms back out when this changes (e.g. a different episode)
+  resetKey?: string;
+  // Rest zoomed out on screens wider than this (see ZoomableReaderProps.columnWidth)
+  columnWidth?: number;
+  // Height at the end of the list that doesn't count as content (e.g. a hidden spacer), so the list is
+  // at its bottom once everything above it is in view
+  bottomOffset?: number;
+}
+
+// The wiring between a screen's list and its ZoomableReader:
+//   const zoom = useZoomableReader();
+//   <ZoomableReader {...zoom.readerProps}>
+//     <FlashList {...zoom.listProps} onScroll={zoom.trackScroll} />
+//   </ZoomableReader>
+// Use isZoomed to turn off whatever overscrolling the list does (pull to refresh, pull for the next episode).
+export function useZoomableReader({ resetKey, columnWidth, bottomOffset = 0 }: UseZoomableReaderOptions = {}) {
+  const [isZoomed, setIsZoomed] = useState(false);
+  const atTop = useSharedValue(true);
+  const atBottom = useSharedValue(false);
+  // True when the current touch on the reader was a pinch or a drag rather than a tap
+  const touchWasGestureRef = useRef(false);
+
+  // Call from the list's onScroll
+  const trackScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+    atTop.value = contentOffset.y <= 0;
+    atBottom.value = contentOffset.y + layoutMeasurement.height >= contentSize.height - bottomOffset - AT_BOTTOM_THRESHOLD;
+  }, [bottomOffset]);
+
+  const readerProps = useMemo(() => ({
+    atTop,
+    atBottom,
+    onZoomChange: setIsZoomed,
+    resetKey,
+    columnWidth,
+    touchWasGestureRef,
+  }), [resetKey, columnWidth]);
+
+  const listProps = useMemo(() => ({
+    renderScrollComponent: ZoomableReaderScrollView as any,
+    // No overscroll while zoomed, so the ends of the list move the zoomed page instead
+    bounces: !isZoomed,
+    scrollEventThrottle: 16,
+  }), [isZoomed]);
+
+  return { readerProps, listProps, trackScroll, isZoomed, touchWasGestureRef };
+}
+
+interface ZoomableReaderProps {
+  children: React.ReactNode;
+  // Whether the list is scrolled to its top / bottom. While zoomed, the scaled list is taller than the
+  // screen, so dragging past these ends moves the list itself to bring its first and last rows into view.
+  atTop: SharedValue<boolean>;
+  atBottom: SharedValue<boolean>;
+  onZoomChange?: (isZoomed: boolean) => void;
+  // Zooms back out when this changes (e.g. a different episode)
+  resetKey?: string;
+  // On screens wider than this (tablets, phones in landscape) the reader rests zoomed out, as a centred
+  // column of this width instead of filling the screen. Pinching in still reaches full width.
+  // Without it the reader rests at 1x.
+  columnWidth?: number;
+  // Set to true while the current touch is a pinch or a drag (a second finger landed, or the finger moved),
+  // and back to false when the next touch starts. Tap handlers inside the reader check it on press, so
+  // zooming and panning never count as a tap.
+  touchWasGestureRef?: React.MutableRefObject<boolean>;
+}
+
+// Pinch to zoom for a whole vertical list: the list is scaled as one piece and stays zoomed while it
+// scrolls. Vertical drags remain the list's own scroll; horizontal drags pan the zoomed list.
+// With a columnWidth, the list rests below 1x on wide screens, as a centred column.
+export function ZoomableReader({ children, atTop, atBottom, onZoomChange, resetKey, columnWidth, touchWasGestureRef }: ZoomableReaderProps) {
+  const [isZoomed, setIsZoomed] = useState(false);
+
+  const width = useSharedValue(0);
+  const height = useSharedValue(0);
+  const scale = useSharedValue(1);
+  // The scale the reader starts at and settles back to: 1x, or less on wide screens
+  const restScale = useSharedValue(1);
+  const translateX = useSharedValue(0);
+  const translateY = useSharedValue(0);
+  const lastFocalX = useSharedValue(0);
+
+  const handleZoomChange = useCallback((zoomed: boolean) => {
+    setIsZoomed(zoomed);
+    onZoomChange?.(zoomed);
+  }, [onZoomChange]);
+
+  const handleLayout = useCallback((event: LayoutChangeEvent) => {
+    const { width: nextWidth, height: nextHeight } = event.nativeEvent.layout;
+    const widthChanged = nextWidth !== width.value;
+    width.value = nextWidth;
+    height.value = nextHeight;
+    if (!widthChanged) { return; }
+
+    // First layout or a rotation: go straight to the rest scale for this width
+    const nextRestScale = getRestScale(nextWidth, columnWidth);
+    restScale.value = nextRestScale;
+    scale.value = nextRestScale;
+    translateX.value = getCentredX(nextWidth, nextRestScale);
+    translateY.value = 0;
+    handleZoomChange(false);
+  }, [handleZoomChange, columnWidth]);
+
+  // Plain touch events bubble up from every row, whichever component ends up handling the press
+  const touchStart = useRef({ x: 0, y: 0 });
+  const handleTouchStart = useCallback((event: GestureResponderEvent) => {
+    if (!touchWasGestureRef) { return; }
+    if (event.nativeEvent.touches.length > 1) {
+      touchWasGestureRef.current = true;
+      return;
+    }
+    touchWasGestureRef.current = false;
+    touchStart.current = { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY };
+  }, [touchWasGestureRef]);
+
+  const handleTouchMove = useCallback((event: GestureResponderEvent) => {
+    if (!touchWasGestureRef || touchWasGestureRef.current) { return; }
+    const dx = event.nativeEvent.pageX - touchStart.current.x;
+    const dy = event.nativeEvent.pageY - touchStart.current.y;
+    if (event.nativeEvent.touches.length > 1 || Math.hypot(dx, dy) > TAP_MAX_DISTANCE) {
+      touchWasGestureRef.current = true;
+    }
+  }, [touchWasGestureRef]);
+
+  useEffect(() => {
+    scale.value = withTiming(restScale.value, { duration: SETTLE_DURATION });
+    translateX.value = withTiming(getCentredX(width.value, restScale.value), { duration: SETTLE_DURATION });
+    translateY.value = withTiming(0, { duration: SETTLE_DURATION });
+    handleZoomChange(false);
+  }, [resetKey]);
+
+  const nativeGesture = useMemo(() => Gesture.Native(), []);
+  const scrollContext = useMemo(() => ({ nativeGesture, atTop, atBottom }), [nativeGesture, atTop, atBottom]);
+
+  const gesture = useMemo(() => {
+    // The list scales from its top left corner. Above 1x, translations run from 0 down to (negative)
+    // limits. Below 1x the list is narrower than the screen, so it is held centred.
+    const getTranslateBounds = (forScale: number) => {
+      'worklet';
+      if (forScale < 1) {
+        const centredX = getCentredX(width.value, forScale);
+        return { minX: centredX, maxX: centredX, minY: 0, maxY: 0 };
+      }
+      return {
+        minX: width.value - width.value * forScale,
+        maxX: 0,
+        minY: height.value - height.value * forScale,
+        maxY: 0,
+      };
+    };
+
+    const pinch = Gesture.Pinch()
+      .simultaneousWithExternalGesture(nativeGesture)
+      .onStart((e) => {
+        lastFocalX.value = e.focalX;
+      })
+      .onChange((e) => {
+        // The focal point jumps when a finger lifts or lands; that is not the fingers moving sideways.
+        // (numberOfPointers can't tell us: iOS reports 0 for pinch events.)
+        const focalDeltaX = Math.abs(e.focalX - lastFocalX.value) > MAX_FOCAL_STEP ? 0 : e.focalX - lastFocalX.value;
+
+        const nextScale = clamp(scale.value * e.scaleChange, restScale.value * MIN_RUBBER_BAND_SCALE, MAX_SCALE);
+        const factor = nextScale / scale.value;
+        // Keep the point under the fingers in place, and follow the fingers sideways (the list's own
+        // scroll follows them vertically)
+        let nextX = e.focalX - (e.focalX - translateX.value) * factor + focalDeltaX;
+        let nextY = e.focalY - (e.focalY - translateY.value) * factor;
+        if (nextScale >= restScale.value) {
+          const bounds = getTranslateBounds(nextScale);
+          nextX = clamp(nextX, bounds.minX, bounds.maxX);
+          nextY = clamp(nextY, bounds.minY, bounds.maxY);
+        }
+        translateX.value = nextX;
+        translateY.value = nextY;
+        scale.value = nextScale;
+        lastFocalX.value = e.focalX;
+      })
+      .onEnd(() => {
+        const zoomed = scale.value >= ZOOMED_THRESHOLD;
+        // Past the rubber band snaps back to the rest scale, and a hair over 1x snaps to 1x.
+        // Anywhere between the rest scale and 1x stays where it was released.
+        let settleScale: number | null = null;
+        if (scale.value < restScale.value) {
+          settleScale = restScale.value;
+        } else if (scale.value >= 1 && !zoomed) {
+          settleScale = 1;
+        }
+        if (settleScale !== null) {
+          scale.value = withTiming(settleScale, { duration: SETTLE_DURATION });
+          translateX.value = withTiming(getCentredX(width.value, settleScale), { duration: SETTLE_DURATION });
+          translateY.value = withTiming(0, { duration: SETTLE_DURATION });
+        }
+        scheduleOnRN(handleZoomChange, zoomed);
+      });
+
+    const pan = Gesture.Pan()
+      .enabled(isZoomed)
+      .maxPointers(1)
+      .simultaneousWithExternalGesture(nativeGesture)
+      .onChange((e) => {
+        const bounds = getTranslateBounds(scale.value);
+        translateX.value = clamp(translateX.value + e.changeX, bounds.minX, bounds.maxX);
+        // Vertical drags scroll the list. Only at its ends, where there is nothing left to scroll, do
+        // they move the zoomed list so its first and last rows can be reached.
+        if ((atTop.value && e.changeY > 0) || (atBottom.value && e.changeY < 0)) {
+          translateY.value = clamp(translateY.value + e.changeY, bounds.minY, bounds.maxY);
+        }
+      });
+
+    return Gesture.Simultaneous(pinch, pan);
+  }, [isZoomed, nativeGesture, handleZoomChange, atTop, atBottom]);
+
+  const contentStyle = useAnimatedStyle(() => ({
+    // Below 1x the list is laid out taller than the screen, so it still fills it once scaled down
+    height: height.value > 0 ? height.value / Math.min(scale.value, 1) : '100%',
+    transform: [
+      { translateX: translateX.value },
+      { translateY: translateY.value },
+      { scale: scale.value },
+    ],
+  }));
+
+  return (
+    <GestureHandlerRootView style={styles.container}>
+      <ReaderScrollContext.Provider value={scrollContext}>
+        <GestureDetector gesture={gesture}>
+          <View
+            style={styles.clip}
+            collapsable={false}
+            onLayout={handleLayout}
+            onTouchStart={handleTouchStart}
+            onTouchMove={handleTouchMove}
+          >
+            <Animated.View style={[styles.content, contentStyle]}>
+              <IsReaderZoomedContext.Provider value={isZoomed}>
+                {children}
+              </IsReaderZoomedContext.Provider>
+            </Animated.View>
+          </View>
+        </GestureDetector>
+      </ReaderScrollContext.Provider>
+    </GestureHandlerRootView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+  },
+  clip: {
+    flex: 1,
+    overflow: 'hidden',
+  },
+  content: {
+    transformOrigin: 'top left',
+  },
+});
