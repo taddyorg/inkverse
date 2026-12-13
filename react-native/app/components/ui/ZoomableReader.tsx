@@ -1,7 +1,7 @@
 import React, { createContext, forwardRef, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { GestureResponderEvent, LayoutChangeEvent, NativeScrollEvent, NativeSyntheticEvent, StyleSheet, View } from 'react-native';
+import { GestureResponderEvent, LayoutChangeEvent, NativeScrollEvent, NativeSyntheticEvent, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView, type NativeGesture } from 'react-native-gesture-handler';
-import Animated, { useSharedValue, useAnimatedStyle, withTiming, type SharedValue } from 'react-native-reanimated';
+import Animated, { useSharedValue, useAnimatedStyle, useAnimatedReaction, withTiming, type SharedValue } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 
@@ -23,14 +23,23 @@ const clamp = (value: number, min: number, max: number) => {
   return Math.min(Math.max(value, min), max);
 };
 
+// The scale a reader with this columnWidth rests at on a screen this wide: 1x, or less on wide screens
 const getRestScale = (width: number, columnWidth?: number) => {
   return columnWidth && width > 0 ? Math.min(1, columnWidth / width) : 1;
 };
 
-// Where a list narrower than the screen (scaled below 1x) sits so that it is centred
-const getCentredX = (width: number, scale: number) => {
+// The list is laid out wider than the screen by the inverse of its rest scale, so at rest it still
+// covers the whole screen and the margins beside the column scroll and tap like the rest of the list.
+// Rows centre their content with this much padding on each side (see useZoomableReader's columnPadding).
+const getColumnPadding = (width: number, restScale: number) => {
   'worklet';
-  return Math.max(0, (width - width * scale) / 2);
+  return (width / restScale - width) / 2;
+};
+
+// Where the list sits below 1x so that its column is centred
+const getCentredX = (width: number, scale: number, restScale: number) => {
+  'worklet';
+  return (width - (width / restScale) * scale) / 2;
 };
 
 interface ReaderScrollContextValue {
@@ -47,6 +56,15 @@ const IsReaderZoomedContext = createContext(false);
 // own horizontal scroll turn it off while zoomed, so a sideways drag pans the page instead.
 export function useIsReaderZoomed() {
   return useContext(IsReaderZoomedContext);
+}
+
+const IsReaderScaledContext = createContext(false);
+
+// Whether the ZoomableReader around this component is drawn at any scale other than 1x: mid-pinch,
+// zoomed in, or zoomed out (false outside a reader). Row edges only land on whole pixels at 1x, so
+// rows that must meet without a seam overlap each other while this is true.
+export function useIsReaderScaled() {
+  return useContext(IsReaderScaledContext);
 }
 
 // Scroll component for the list inside a ZoomableReader (pass to the list's renderScrollComponent)
@@ -104,8 +122,13 @@ interface UseZoomableReaderOptions {
 //     <FlashList {...zoom.listProps} onScroll={zoom.trackScroll} />
 //   </ZoomableReader>
 // Use isZoomed to turn off whatever overscrolling the list does (pull to refresh, pull for the next episode).
+// With a columnWidth, give each row paddingHorizontal: zoom.columnPadding.
 export function useZoomableReader({ resetKey, columnWidth, bottomOffset = 0 }: UseZoomableReaderOptions = {}) {
   const [isZoomed, setIsZoomed] = useState(false);
+  const { width: windowWidth } = useWindowDimensions();
+  // Horizontal padding each row needs to keep its content in the centred column (0 unless the reader
+  // rests zoomed out)
+  const columnPadding = getColumnPadding(windowWidth, getRestScale(windowWidth, columnWidth));
   const atTop = useSharedValue(true);
   const atBottom = useSharedValue(false);
   // True when the current touch on the reader was a pinch or a drag rather than a tap
@@ -134,7 +157,7 @@ export function useZoomableReader({ resetKey, columnWidth, bottomOffset = 0 }: U
     scrollEventThrottle: 16,
   }), [isZoomed]);
 
-  return { readerProps, listProps, trackScroll, isZoomed, touchWasGestureRef };
+  return { readerProps, listProps, trackScroll, isZoomed, touchWasGestureRef, columnPadding };
 }
 
 interface ZoomableReaderProps {
@@ -158,18 +181,34 @@ interface ZoomableReaderProps {
 
 // Pinch to zoom for a whole vertical list: the list is scaled as one piece and stays zoomed while it
 // scrolls. Vertical drags remain the list's own scroll; horizontal drags pan the zoomed list.
-// With a columnWidth, the list rests below 1x on wide screens, as a centred column.
+// With a columnWidth, the list rests below 1x on wide screens, as a centred column whose margins are
+// still part of the list.
 export function ZoomableReader({ children, atTop, atBottom, onZoomChange, resetKey, columnWidth, touchWasGestureRef }: ZoomableReaderProps) {
   const [isZoomed, setIsZoomed] = useState(false);
 
-  const width = useSharedValue(0);
+  // The reader fills the window's width, so its first frame can already be at the rest scale. Waiting
+  // for onLayout would show a frame at 1x first. (Shared values only read these on mount; onLayout
+  // takes over from there.)
+  const { width: windowWidth } = useWindowDimensions();
+  const initialRestScale = getRestScale(windowWidth, columnWidth);
+
+  const width = useSharedValue(windowWidth);
   const height = useSharedValue(0);
-  const scale = useSharedValue(1);
+  const scale = useSharedValue(initialRestScale);
   // The scale the reader starts at and settles back to: 1x, or less on wide screens
-  const restScale = useSharedValue(1);
-  const translateX = useSharedValue(0);
+  const restScale = useSharedValue(initialRestScale);
+  const translateX = useSharedValue(getCentredX(windowWidth, initialRestScale, initialRestScale));
   const translateY = useSharedValue(0);
   const lastFocalX = useSharedValue(0);
+
+  // Follows the scale itself, so it is also true during a pinch and while the reader settles
+  const [isScaled, setIsScaled] = useState(initialRestScale !== 1);
+  useAnimatedReaction(
+    () => scale.value !== 1,
+    (scaled, previous) => {
+      if (scaled !== previous) { scheduleOnRN(setIsScaled, scaled); }
+    },
+  );
 
   const handleZoomChange = useCallback((zoomed: boolean) => {
     setIsZoomed(zoomed);
@@ -187,7 +226,7 @@ export function ZoomableReader({ children, atTop, atBottom, onZoomChange, resetK
     const nextRestScale = getRestScale(nextWidth, columnWidth);
     restScale.value = nextRestScale;
     scale.value = nextRestScale;
-    translateX.value = getCentredX(nextWidth, nextRestScale);
+    translateX.value = getCentredX(nextWidth, nextRestScale, nextRestScale);
     translateY.value = 0;
     handleZoomChange(false);
   }, [handleZoomChange, columnWidth]);
@@ -215,7 +254,7 @@ export function ZoomableReader({ children, atTop, atBottom, onZoomChange, resetK
 
   useEffect(() => {
     scale.value = withTiming(restScale.value, { duration: SETTLE_DURATION });
-    translateX.value = withTiming(getCentredX(width.value, restScale.value), { duration: SETTLE_DURATION });
+    translateX.value = withTiming(getCentredX(width.value, restScale.value, restScale.value), { duration: SETTLE_DURATION });
     translateY.value = withTiming(0, { duration: SETTLE_DURATION });
     handleZoomChange(false);
   }, [resetKey]);
@@ -225,16 +264,18 @@ export function ZoomableReader({ children, atTop, atBottom, onZoomChange, resetK
 
   const gesture = useMemo(() => {
     // The list scales from its top left corner. Above 1x, translations run from 0 down to (negative)
-    // limits. Below 1x the list is narrower than the screen, so it is held centred.
+    // limits, shifted left by the scaled column padding so the column's edges, not the margins', stop
+    // at the screen's. Below 1x the column is narrower than the screen, so it is held centred.
     const getTranslateBounds = (forScale: number) => {
       'worklet';
       if (forScale < 1) {
-        const centredX = getCentredX(width.value, forScale);
+        const centredX = getCentredX(width.value, forScale, restScale.value);
         return { minX: centredX, maxX: centredX, minY: 0, maxY: 0 };
       }
+      const scaledPadding = getColumnPadding(width.value, restScale.value) * forScale;
       return {
-        minX: width.value - width.value * forScale,
-        maxX: 0,
+        minX: width.value - width.value * forScale - scaledPadding,
+        maxX: -scaledPadding,
         minY: height.value - height.value * forScale,
         maxY: 0,
       };
@@ -278,7 +319,7 @@ export function ZoomableReader({ children, atTop, atBottom, onZoomChange, resetK
         }
         if (settleScale !== null) {
           scale.value = withTiming(settleScale, { duration: SETTLE_DURATION });
-          translateX.value = withTiming(getCentredX(width.value, settleScale), { duration: SETTLE_DURATION });
+          translateX.value = withTiming(getCentredX(width.value, settleScale, restScale.value), { duration: SETTLE_DURATION });
           translateY.value = withTiming(0, { duration: SETTLE_DURATION });
         }
         scheduleOnRN(handleZoomChange, zoomed);
@@ -303,7 +344,9 @@ export function ZoomableReader({ children, atTop, atBottom, onZoomChange, resetK
 
   const contentStyle = useAnimatedStyle(() => ({
     // Below 1x the list is laid out taller than the screen, so it still fills it once scaled down
-    height: height.value > 0 ? height.value / Math.min(scale.value, 1) : '100%',
+    height: height.value > 0 ? height.value / Math.min(scale.value, 1) : `${100 / Math.min(scale.value, 1)}%`,
+    // Wider than the screen when the rest scale is below 1x, so the margins are part of the list
+    width: width.value / restScale.value,
     transform: [
       { translateX: translateX.value },
       { translateY: translateY.value },
@@ -324,7 +367,9 @@ export function ZoomableReader({ children, atTop, atBottom, onZoomChange, resetK
           >
             <Animated.View style={[styles.content, contentStyle]}>
               <IsReaderZoomedContext.Provider value={isZoomed}>
-                {children}
+                <IsReaderScaledContext.Provider value={isScaled}>
+                  {children}
+                </IsReaderScaledContext.Provider>
               </IsReaderZoomedContext.Provider>
             </Animated.View>
           </View>

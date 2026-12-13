@@ -17,7 +17,7 @@ import { useLayout, useScreenPaddingX, useGridPagePaddingX, useGridColumns } fro
 import { ExpandableText } from "./ExpandableText"
 import { FormColumn } from "./FormColumn"
 import { ZoomableImage } from "./ZoomableImage"
-import { ZoomableReader, ZoomableReaderScrollView, useZoomableReader, useIsReaderZoomed } from "./ZoomableReader"
+import { ZoomableReader, ZoomableReaderScrollView, useZoomableReader, useIsReaderZoomed, useIsReaderScaled } from "./ZoomableReader"
 
 export {
     Logo,
@@ -47,4 +47,5 @@ export {
     ZoomableReaderScrollView,
     useZoomableReader,
     useIsReaderZoomed,
+    useIsReaderScaled,
 }

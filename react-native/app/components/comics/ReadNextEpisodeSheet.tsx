@@ -4,6 +4,7 @@ import { Image } from 'expo-image';
 
 import { ComicHeaderBar, COMIC_HEADER_CONTENT_HEIGHT, COMIC_HEADER_PADDING_BOTTOM } from './ComicHeader';
 import type { ReadNextEpisodePullProgress } from './ReadNextEpisode';
+import { READER_COLUMN_WIDTH } from './StoryImage';
 import { useThemeColor } from '@/constants/Colors';
 
 // Peek sheet for the pull-to-open motion: a full-screen-height panel pinned to the bottom of the screen
@@ -49,7 +50,10 @@ export function ReadNextEpisodeSheet({ progress, isOpening, seriesName, episodeN
 
   if (!derived) { return null; }
 
-  const pageHeight = Math.floor(width / (pageAspectRatio ?? width / windowHeight));
+  // The page sits where the issue reader will draw it (a centred column on wide screens), so nothing
+  // moves when the sheet hands over to the reader
+  const pageWidth = Math.min(width, READER_COLUMN_WIDTH);
+  const pageHeight = Math.floor(pageWidth / (pageAspectRatio ?? width / windowHeight));
   const radiusStyle = { borderTopLeftRadius: derived.radius, borderTopRightRadius: derived.radius };
 
   return (
@@ -62,7 +66,7 @@ export function ReadNextEpisodeSheet({ progress, isOpening, seriesName, episodeN
           {pageImageUrl && (
             <Image
               source={pageImageUrl}
-              style={{ position: 'absolute', top: 0, left: 0, width, height: pageHeight }}
+              style={{ position: 'absolute', top: 0, left: (width - pageWidth) / 2, width: pageWidth, height: pageHeight }}
               contentFit="cover"
               cachePolicy="memory-disk"
             />

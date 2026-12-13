@@ -9,7 +9,7 @@ import { Image } from 'expo-image';
 import { jwtDecode } from 'jwt-decode';
 import * as Linking from 'expo-linking';
 
-import { StoryImage } from '../components/comics/StoryImage';
+import { StoryImage, READER_COLUMN_WIDTH } from '../components/comics/StoryImage';
 import { GridOfComicIssues } from '../components/comics/GridOfComicIssues';
 import { ComicHeader, HEADER_HEIGHT } from '../components/comics/ComicHeader';
 import { ComicFooter, FOOTER_HEIGHT } from '../components/comics/ComicFooter';
@@ -44,10 +44,6 @@ import { useThemeColor } from '@/constants/Colors';
 import { useAnalytics } from '@/lib/analytics';
 import { useComments } from '@/app/components/providers/CommentsProvider';
 import { on, off, EventNames } from '@inkverse/shared-client/pubsub';
-
-// On screens wider than this (tablets, phones in landscape) the reader rests zoomed out, so the comic is
-// a centred column of this width instead of filling the screen
-const READER_COLUMN_WIDTH = 600;
 
 type ListItemType = 'story' | 'like' | 'grid' | 'creator' | 'comments' | 'next-episode' | 'exclusive-signup' | 'exclusive-connect-patreon' | 'exclusive-checking-access' | 'exclusive-no-access' | 'patreon-exclusive';
 
@@ -724,12 +720,13 @@ export function ComicIssueScreen() {
     
     return (
       <TouchableWithoutFeedback onPress={handleTap}>
-        <View style={styles.container}>
+        {/* Rows span the reader's margins on wide screens, so taps there count too */}
+        <View style={[styles.container, { paddingHorizontal: zoom.columnPadding }]}>
           {content}
         </View>
       </TouchableWithoutFeedback>
     );
-  }, [renderItem, handleTap]);
+  }, [renderItem, handleTap, zoom.columnPadding]);
 
   // Loading an issue dispatches a loading state even on a cache hit, so only show the spinner when the
   // rendered issue is not the one requested. The peek sheet stays mounted in both states so it can keep
