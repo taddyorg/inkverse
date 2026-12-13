@@ -45,11 +45,13 @@
     "watch:shared-client": "yarn workspace @inkverse/shared-client watch",
     "watch:shared-server": "yarn workspace @inkverse/shared-server watch",
     "watch:internal-packages": "concurrently \"yarn watch:public\" \"yarn watch:shared-client\" \"yarn watch:shared-server\"",
-    "eas-build:android:production": "tsx scripts/eas-build-android-production.ts",
-    "eas-build:ios:production": "tsx scripts/eas-build-ios-production.ts",
-    "eas-submit:ios:production": "tsx scripts/eas-submit.ts ios production",
-    "eas-submit:android:production": "tsx scripts/eas-submit.ts android production",
-    "eas-submit:android:internal": "tsx scripts/eas-submit.ts android internal",
+    "eas-build:android:production": "cd react-native && eas build --platform android --profile production",
+    "eas-build:ios:production": "cd react-native && eas build --platform ios --profile production",
+    "eas-submit:ios:production": "cd react-native && eas submit --platform ios --profile production --latest",
+    "eas-submit:android:production": "cd react-native && eas submit --platform android --profile production --latest",
+    "eas-submit:android:internal": "cd react-native && eas submit --platform android --profile internal --latest",
+    "eas-release:ios": "cd react-native && eas build --platform ios --profile production --auto-submit",
+    "eas-release:android:internal": "cd react-native && eas build --platform android --profile production --auto-submit-with-profile internal",
     "sync-skills": "tsx scripts/sync-skills.ts"
   }
 }

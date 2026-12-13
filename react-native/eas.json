@@ -1,7 +1,7 @@
 {
   "cli": {
     "version": ">= 15.0.14",
-    "appVersionSource": "local"
+    "appVersionSource": "remote"
   },
   "build": {
     "base": {
@@ -23,7 +23,7 @@
     },
     "production": {
       "extends": "base",
-      "autoIncrement": false,
+      "autoIncrement": true,
       "android": {
         "buildType": "app-bundle"
       },
