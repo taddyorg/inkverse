@@ -76,6 +76,11 @@ export default {
           ios: {
             // Required to build with Xcode 27 / iOS 27 SDK on SDK 57. Remove after upgrading to SDK 58.
             enableSceneSupport: true
+          },
+          android: {
+            // R8: shrink, optimize and obfuscate Java/Kotlin code (Play DEX code optimization requirement)
+            enableMinifyInReleaseBuilds: true,
+            enableShrinkResourcesInReleaseBuilds: true
           }
         }
       ],
