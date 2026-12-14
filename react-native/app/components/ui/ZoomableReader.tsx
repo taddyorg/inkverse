@@ -1,5 +1,5 @@
-import React, { createContext, forwardRef, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { GestureResponderEvent, LayoutChangeEvent, NativeScrollEvent, NativeSyntheticEvent, StyleSheet, useWindowDimensions, View } from 'react-native';
+import React, { cloneElement, createContext, forwardRef, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { GestureResponderEvent, LayoutChangeEvent, NativeScrollEvent, NativeSyntheticEvent, Platform, StyleSheet, useWindowDimensions, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView, type NativeGesture } from 'react-native-gesture-handler';
 import Animated, { useSharedValue, useAnimatedStyle, useAnimatedReaction, withTiming, type SharedValue } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -45,6 +45,8 @@ const getCentredX = (width: number, scale: number, restScale: number) => {
 interface ReaderScrollContextValue {
   // The list's native scroll gesture, so the pinch and pan can run alongside it instead of cancelling it
   nativeGesture: NativeGesture;
+  // Android only: the gesture of the list's pull to refresh, which the scroll gesture waits for
+  refreshGesture: NativeGesture | null;
   atTop: SharedValue<boolean>;
   atBottom: SharedValue<boolean>;
 }
@@ -66,6 +68,37 @@ const IsReaderScaledContext = createContext(false);
 export function useIsReaderScaled() {
   return useContext(IsReaderScaledContext);
 }
+
+// Android only. React Native clones a scroll view's refresh control around the native scroll view, so
+// this stands in for the refresh control to put a gesture on each of the two: the scroll gesture has to
+// sit on the scroll view itself, and once it is active the pull to refresh only sees touches through
+// a gesture of its own.
+function ReaderRefreshControl({ control, style, children }: { control: React.ReactElement<any>; style?: StyleProp<ViewStyle>; children?: React.ReactElement }) {
+  const reader = useContext(ReaderScrollContext);
+  if (!reader || !reader.refreshGesture || !children) { return cloneElement(control, { style }, children); }
+  return (
+    <GestureDetector gesture={reader.refreshGesture}>
+      {cloneElement(control, { style }, <GestureDetector gesture={reader.nativeGesture}>{children}</GestureDetector>)}
+    </GestureDetector>
+  );
+}
+
+// Android only: the scroll view KeyboardAwareScrollView renders. KeyboardAwareScrollView and the refresh
+// control both wrap the native scroll view in views of their own there, and a scroll gesture attached
+// to one of those wrappers cancels every drag as it starts. So the gesture goes on the scroll view here.
+const ReaderScrollViewComponent = forwardRef<any, React.ComponentProps<typeof Animated.ScrollView>>((props, ref) => {
+  const reader = useContext(ReaderScrollContext);
+  const { refreshControl, ...rest } = props;
+  if (!reader) { return <Animated.ScrollView ref={ref} {...props} />; }
+  if (refreshControl) {
+    return <Animated.ScrollView ref={ref} {...rest} refreshControl={<ReaderRefreshControl control={refreshControl as React.ReactElement<any>} />} />;
+  }
+  return (
+    <GestureDetector gesture={reader.nativeGesture}>
+      <Animated.ScrollView ref={ref} {...rest} />
+    </GestureDetector>
+  );
+});
 
 // Scroll component for the list inside a ZoomableReader (pass to the list's renderScrollComponent)
 export const ZoomableReaderScrollView = forwardRef<any, React.ComponentProps<typeof KeyboardAwareScrollView>>((props, ref) => {
@@ -99,6 +132,17 @@ export const ZoomableReaderScrollView = forwardRef<any, React.ComponentProps<typ
   }, [onContentSizeChange, updateFitsOnScreen]);
 
   if (!reader) { return <KeyboardAwareScrollView ref={ref} {...props} />; }
+  if (Platform.OS === 'android') {
+    return (
+      <KeyboardAwareScrollView
+        ref={ref}
+        {...props}
+        ScrollViewComponent={ReaderScrollViewComponent as any}
+        onLayout={handleLayout}
+        onContentSizeChange={handleContentSizeChange}
+      />
+    );
+  }
   return (
     <GestureDetector gesture={reader.nativeGesture}>
       <KeyboardAwareScrollView ref={ref} {...props} onLayout={handleLayout} onContentSizeChange={handleContentSizeChange} />
@@ -259,8 +303,15 @@ export function ZoomableReader({ children, atTop, atBottom, onZoomChange, resetK
     handleZoomChange(false);
   }, [resetKey]);
 
-  const nativeGesture = useMemo(() => Gesture.Native(), []);
-  const scrollContext = useMemo(() => ({ nativeGesture, atTop, atBottom }), [nativeGesture, atTop, atBottom]);
+  // On Android the two are set up the way gesture handler's own ScrollView and RefreshControl are
+  const refreshGesture = useMemo(() => {
+    return Platform.OS === 'android' ? Gesture.Native().disallowInterruption(true).shouldCancelWhenOutside(false) : null;
+  }, []);
+  const nativeGesture = useMemo(() => {
+    if (!refreshGesture) { return Gesture.Native(); }
+    return Gesture.Native().disallowInterruption(true).shouldCancelWhenOutside(false).requireExternalGestureToFail(refreshGesture);
+  }, [refreshGesture]);
+  const scrollContext = useMemo(() => ({ nativeGesture, refreshGesture, atTop, atBottom }), [nativeGesture, refreshGesture, atTop, atBottom]);
 
   const gesture = useMemo(() => {
     // The list scales from its top left corner. Above 1x, translations run from 0 down to (negative)
