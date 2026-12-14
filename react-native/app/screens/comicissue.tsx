@@ -34,7 +34,7 @@ import {
   ComicIssueActionType,
 } from '@inkverse/shared-client/dispatch/comicissue';
 import type { Comment } from '@inkverse/shared-client/dispatch/comments';
-import { ComicIssue, Creator, GetUserComicSeries, type GetUserComicSeriesQuery, type GetUserComicSeriesQueryVariables } from '@inkverse/shared-client/graphql/operations';
+import { Creator, GetUserComicSeries, type GetUserComicSeriesQuery, type GetUserComicSeriesQueryVariables } from '@inkverse/shared-client/graphql/operations';
 import { getStoryImageUrl } from '@inkverse/public/comicstory';
 import { getAvatarImageUrl } from '@inkverse/public/creator';
 import { LinkType } from '@inkverse/public/graphql/types';
@@ -63,7 +63,14 @@ export type ComicIssueScreenParams = {
   cover?: SheetContent;
 };
 
-const PRELOAD_BATCH_SIZE = 5;
+// How many pages are prefetched at once. Prefetching shares the image loader with the pages on screen,
+// so more than a few at a time holds those up.
+const PRELOAD_CONCURRENCY = 3;
+// The first pages are rendered straight away and load through their own views
+const PRELOAD_SKIP_COUNT = 3;
+// How far beyond the screen rows are rendered, in screen heights. A page takes a moment to decode even
+// when it is already downloaded, so it needs to start before it scrolls into view.
+const DRAW_DISTANCE_IN_SCREENS = 1.5;
 const ESTIMATED_ITEM_SIZE = 300;
 
 // Define header and footer position constants
@@ -79,22 +86,20 @@ const seedComicIssueState = ({ issueUuid, seriesUuid }: { issueUuid: string; ser
   ...readCachedComicIssue({ publicClient: getPublicApolloClient(), issueUuid, seriesUuid }),
 });
 
-const preloadImagesInBatch = async (imageUrls: string[]) => {
-  if (imageUrls.length === 0) return;
-
-  try {
-    // Load first batch (first 5 images) - critical for immediate viewing
-    const firstBatch = imageUrls.slice(0, PRELOAD_BATCH_SIZE);
-    await Promise.allSettled(firstBatch.map(url => Image.prefetch(url)));
-    
-    // Load remaining images in background if any exist
-    if (imageUrls.length > PRELOAD_BATCH_SIZE) {
-      const remainingImages = imageUrls.slice(PRELOAD_BATCH_SIZE);
-      await Promise.allSettled(remainingImages.map(url => Image.prefetch(url)));
+// Downloads the pages in reading order, a few at a time, until cancelled
+const preloadImagesInOrder = async (imageUrls: string[], isCancelled: () => boolean) => {
+  let nextIndex = 0;
+  const preloadNext = async () => {
+    while (nextIndex < imageUrls.length && !isCancelled()) {
+      const url = imageUrls[nextIndex++];
+      try {
+        await Image.prefetch(url);
+      } catch (error) {
+        console.warn('Error preloading image:', error);
+      }
     }
-  } catch (error) {
-    console.warn('Error in image preloading:', error);
-  }
+  };
+  await Promise.all(Array.from({ length: PRELOAD_CONCURRENCY }, preloadNext));
 };
 
 export function ComicIssueScreen() {
@@ -288,27 +293,28 @@ export function ComicIssueScreen() {
     setRefreshing(false);
   }, [loadData]);
 
-  const preloadImages = useCallback(async (stories: NonNullable<ComicIssue['stories']>) => {
-    const imageUrls = stories
-      .map(story => getStoryImageUrl({ storyImageAsString: story?.storyImageAsString, token: contentToken || undefined }))
-      .filter((url): url is string => url !== null);
-
-    try {
-      if (isPatreonExclusive && !contentToken) return; // If the issue is patreon exclusive, and the user doesn't have a content token, don't preload images
-      await preloadImagesInBatch(imageUrls);
-    } catch (error) {
-      console.warn('Error preloading images:', error);
-    }
-  }, [issueUuid, comicissue?.uuid, contentToken]);
-
-  // Preload images when stories data is available
   useEffect(() => {
     const stories = comicissue?.stories;
     if (stories && stories.length > 0) {
       setContentHeight(stories.length * ESTIMATED_ITEM_SIZE);
-      preloadImages(stories)
     }
   }, [issueUuid, comicissue?.uuid]);
+
+  // Preload the pages below the first ones when stories data is available
+  useEffect(() => {
+    const stories = comicissue?.stories;
+    if (!stories || stories.length === 0) return;
+    if (isPatreonExclusive && !contentToken) return; // If the issue is patreon exclusive, and the user doesn't have a content token, don't preload images
+
+    const imageUrls = stories
+      .slice(PRELOAD_SKIP_COUNT)
+      .map(story => getStoryImageUrl({ storyImageAsString: story?.storyImageAsString, token: contentToken || undefined }))
+      .filter((url): url is string => !!url);
+
+    let cancelled = false;
+    preloadImagesInOrder(imageUrls, () => cancelled);
+    return () => { cancelled = true; };
+  }, [issueUuid, comicissue?.uuid, contentToken]);
 
   // Handle navigation to a different issue. Navigating to this same screen updates its params in place,
   // so the UI state is reset here. `keepChrome` leaves the header and footer open (the peek sheet's
@@ -470,7 +476,6 @@ export function ComicIssueScreen() {
             screenDetails={screenDetails}
             contentToken={contentToken}
             onDisplay={isFirstPage ? nextEpisodePull.onContentReady : undefined}
-            cachePolicy={isFirstPage ? 'memory-disk' : undefined}
           />
         );
       }
@@ -770,6 +775,7 @@ export function ComicIssueScreen() {
             onScrollEndDrag={nextEpisodePull.onScrollEndDrag}
             onMomentumScrollEnd={nextEpisodePull.onMomentumScrollEnd}
             {...zoom.listProps}
+            drawDistance={screenDetails.height * DRAW_DISTANCE_IN_SCREENS}
             // estimatedListSize={{
             //   height: screenDetails.height,
             //   width: screenDetails.width

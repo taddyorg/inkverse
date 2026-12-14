@@ -11,6 +11,7 @@ interface StoryImageProps {
   contentToken?: string | null;
   // Fired once the image is actually on screen (used to drop the peek sheet covering the first page)
   onDisplay?: () => void;
+  // Defaults to 'memory-disk', so a page scrolled back to doesn't have to be decoded again
   cachePolicy?: ImageProps['cachePolicy'];
 }
 
@@ -22,7 +23,7 @@ export const READER_COLUMN_WIDTH = 600;
 // hairline between two pages. Each page then overlaps the one below by this much to cover it.
 const PAGE_BLEED = 1;
 
-export const StoryImage = ({ story, screenDetails, contentToken, onDisplay, cachePolicy }: StoryImageProps) => {
+export const StoryImage = ({ story, screenDetails, contentToken, onDisplay, cachePolicy = 'memory-disk' }: StoryImageProps) => {
   const storyImageUrl = getStoryImageUrl({ storyImageAsString: story?.storyImageAsString, token: contentToken || undefined });
   const [aspectRatio, setAspectRatio] = useState(getInitialAspectRatio(story?.width, story?.height, screenDetails));
   const bleed = useIsReaderScaled() ? PAGE_BLEED : 0;
